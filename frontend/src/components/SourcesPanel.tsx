@@ -1,77 +1,66 @@
-import type { RetrievedArticle } from "../types/legal";
+import { useEffect, useRef } from "react";
+import type { LegalArticle } from "../types/legal";
 
-interface SourcesPanelProps {
-  articles: RetrievedArticle[];
+interface Props {
+  articles: LegalArticle[];
+  activeId: string | null;
+  onSelect: (id: string) => void;
 }
 
-export function SourcesPanel({ articles }: SourcesPanelProps) {
+export function SourcesPanel({ articles, activeId, onSelect }: Props) {
+  const refs = useRef<Record<string, HTMLElement | null>>({});
+
+  useEffect(() => {
+    if (activeId)
+      refs.current[activeId]?.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+      });
+  }, [activeId]);
+
   return (
-    <aside className="sources-pane">
-      <div className="sources-header">
-        <div>
-          <span className="section-eyebrow">RETRIEVAL SYSTEM</span>
-          <h2>Fuentes jurídicas</h2>
-          <p>Documentación recuperada por el sistema</p>
-        </div>
+    <aside className="sources" aria-label="Fuentes jurídicas">
+      <header className="sources-head">
+        <h2>Fuentes jurídicas</h2>
+        <span className="count">{articles.length}</span>
+      </header>
 
-        <span className="sources-count">{articles.length}</span>
-      </div>
-
-      <div className="sources-content">
-        {articles.length === 0 ? (
-          <div className="empty-sources">
-            <div className="empty-icon">⌕</div>
-
-            <h3>Sin fuentes recuperadas</h3>
-
-            <p>
-              Cuando realices una consulta, aquí aparecerán los artículos
-              jurídicos utilizados para generar la respuesta.
-            </p>
-
-            <span className="empty-footer">DOCUMENT RETRIEVAL</span>
-          </div>
-        ) : (
-          articles.map((art) => (
-            <article key={art.id} className="source-card">
-              <div className="source-card-header">
-                <span className="source-type">LEGISLACIÓN RUSA</span>
-
-                <span className="source-score">
-                  {(art.score * 100).toFixed(1)}%
+      {articles.length === 0 ? (
+        <p className="sources-empty">
+          Aquí verás los artículos en los que se apoya cada respuesta, con la
+          fecha de su redacción.
+        </p>
+      ) : (
+        <ol className="sources-list">
+          {articles.map((a, i) => (
+            <li
+              key={a.id}
+              ref={(el) => {
+                refs.current[a.id] = el;
+              }}
+              className={`source ${activeId === a.id ? "is-active" : ""}`}
+            >
+              <button type="button" onClick={() => onSelect(a.id)}>
+                <span className="source-n">{i + 1}</span>
+                <span className="source-ref">
+                  {a.law} <b>{a.article}</b>
                 </span>
-              </div>
-
-              <h3>{art.law}</h3>
-
-              <div className="source-article">
-                {art.article}
-                {art.part && ` · ${art.part}`}
-              </div>
-
-              <div className="source-meta">
-                <span>{art.structuralPath}</span>
-                <span>Vigente desde: {art.validFrom}</span>
-              </div>
-
-              <div className="source-text">
-                <span className="source-language">ORIGINAL · RU</span>
-                <p>{art.originalTextRu}</p>
-              </div>
-
-              <a
-                className="source-link"
-                href={art.sourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Consultar fuente oficial
-                <span aria-hidden="true"> ↗</span>
-              </a>
-            </article>
-          ))
-        )}
-      </div>
+                <span className="source-title">{a.title}</span>
+                <span className="source-excerpt">{a.excerpt}</span>
+                <span className="source-foot">
+                  <span>Redacción del {a.versionDate}</span>
+                  <span
+                    className="bar"
+                    title={`Relevancia ${Math.round(a.score * 100)}%`}
+                  >
+                    <i style={{ width: `${Math.round(a.score * 100)}%` }} />
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
     </aside>
   );
 }

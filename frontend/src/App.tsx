@@ -1,28 +1,71 @@
 import { useEffect, useState } from "react";
-import type { SyntheticEvent } from "react";
+import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { SourcesPanel } from "./components/SourcesPanel";
 import { Sidebar, type ChatHistoryItem } from "./components/Sidebar";
-import type { Language, LegalQueryResponse, SystemMode } from "./types/legal";
+import { mockQuery } from "./mock";
+import type {
+  Language,
+  LegalQueryRequest,
+  LegalQueryResponse,
+  SystemMode,
+} from "./types/legal";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+const USE_MOCK = import.meta.env.VITE_USE_MOCK === "true";
 const HISTORY_KEY = "russian-legal-assistant-history";
 
 type Theme = "dark" | "light";
 
+const SYSTEMS: { id: SystemMode; label: string; hint: string }[] = [
+  { id: "A", label: "A", hint: "Modelo base, sin RAG" },
+  { id: "B", label: "B", hint: "Modelo base + RAG híbrido" },
+  { id: "C", label: "C", hint: "QLoRA, sin contexto" },
+  { id: "D", label: "D", hint: "QLoRA + RAG híbrido" },
+  { id: "E", label: "E", hint: "D + traducción a ruso" },
+];
+
+const EXAMPLES = [
+  "¿Qué plazo tiene un extranjero para registrarse tras entrar en Rusia?",
+  "¿Qué documentos acreditan la residencia temporal?",
+  "¿Cuándo puede ser expulsado un extranjero de Rusia?",
+];
+
+/** Convierte los marcadores [n] del texto en botones que activan la fuente n. */
+function renderAnswer(
+  text: string,
+  ids: string[],
+  onCite: (id: string) => void,
+): ReactNode[] {
+  return text.split(/(\[\d+\])/g).map((part, i) => {
+    const m = part.match(/^\[(\d+)\]$/);
+    const id = m ? ids[Number(m[1]) - 1] : undefined;
+    return id ? (
+      <button key={i} type="button" className="cite" onClick={() => onCite(id)}>
+        {m![1]}
+      </button>
+    ) : (
+      <span key={i}>{part}</span>
+    );
+  });
+}
+
 export function App() {
   const [question, setQuestion] = useState("");
+  const [asked, setAsked] = useState("");
   const [language, setLanguage] = useState<Language>("es");
   const [systemMode, setSystemMode] = useState<SystemMode>("D");
-  const [referenceDate, setReferenceDate] = useState("2026-12-20");
-  const [theme, setTheme] = useState<Theme>("dark");
+  const [referenceDate, setReferenceDate] = useState(
+    new Date().toISOString().slice(0, 10),
+  );
+  const [theme, setTheme] = useState<Theme>("light");
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<LegalQueryResponse | null>(null);
+  const [activeSource, setActiveSource] = useState<string | null>(null);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
-
   const [chats, setChats] = useState<ChatHistoryItem[]>(() => {
     try {
       const stored = localStorage.getItem(HISTORY_KEY);
@@ -36,82 +79,83 @@ export function App() {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(chats));
   }, [chats]);
 
-  async function handleSubmit(e: SyntheticEvent<HTMLFormElement>) {
-    e.preventDefault();
+  async function runQuery() {
+    const q = question.trim();
+    if (!q || loading) return;
 
-    if (!question.trim()) {
-      setError("Escribe una pregunta jurídica antes de realizar la consulta.");
-      return;
-    }
-
+    const payload: LegalQueryRequest = {
+      question: q,
+      language,
+      jurisdiction: "RU",
+      systemMode,
+      referenceDate,
+    };
     setLoading(true);
     setError(null);
+    setAsked(q);
+    setActiveSource(null);
 
     try {
-      const response = await fetch(`${API_URL}/api/query`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          question,
-          language,
-          jurisdiction: "RU",
-          systemMode,
-          referenceDate,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`Error del servidor (${response.status})`);
+      let data: LegalQueryResponse;
+      if (USE_MOCK) {
+        data = await mockQuery(payload);
+      } else {
+        const res = await fetch(`${API_URL}/api/query`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok)
+          throw new Error(`El servidor respondió con el error ${res.status}.`);
+        data = await res.json();
       }
-
-      const data: LegalQueryResponse = await response.json();
-
       setResult(data);
+      setQuestion("");
 
-      const newChat: ChatHistoryItem = {
-        id:
-          typeof crypto !== "undefined" && crypto.randomUUID
-            ? crypto.randomUUID()
-            : String(Date.now()),
-        title:
-          question.trim().length > 42
-            ? `${question.trim().slice(0, 42)}...`
-            : question.trim(),
-        question: question.trim(),
+      const chat: ChatHistoryItem = {
+        id: crypto.randomUUID?.() ?? String(Date.now()),
+        title: q.length > 42 ? `${q.slice(0, 42)}...` : q,
+        question: q,
         result: data,
         pinned: false,
         updatedAt: new Date().toISOString(),
       };
-
-      setChats((current) => [newChat, ...current]);
-      setActiveChatId(newChat.id);
+      setChats((c) => [chat, ...c]);
+      setActiveChatId(chat.id);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "No se pudo conectar con el backend FastAPI.",
+        err instanceof TypeError
+          ? `No hay conexión con el backend en ${API_URL}. Arráncalo o usa VITE_USE_MOCK=true.`
+          : err instanceof Error
+            ? err.message
+            : "Error desconocido.",
       );
     } finally {
       setLoading(false);
     }
   }
 
-  function handleSelectChat(chat: ChatHistoryItem) {
-    setQuestion(chat.question);
+  function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    void runQuery();
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void runQuery();
+    }
+  }
+
+  function selectChat(chat: ChatHistoryItem) {
+    setAsked(chat.question);
     setResult(chat.result);
     setActiveChatId(chat.id);
+    setActiveSource(null);
     setError(null);
   }
 
-  function handleTogglePin(id: string) {
-    setChats((current) =>
-      current.map((chat) =>
-        chat.id === id ? { ...chat, pinned: !chat.pinned } : chat,
-      ),
-    );
-  }
+  const toggleTheme = () => setTheme((t) => (t === "dark" ? "light" : "dark"));
 
   return (
     <div
@@ -123,203 +167,158 @@ export function App() {
         activeChatId={activeChatId}
         collapsed={sidebarCollapsed}
         theme={theme}
-        onSelectChat={handleSelectChat}
-        onTogglePin={handleTogglePin}
-        onToggleCollapsed={() => setSidebarCollapsed((current) => !current)}
-        onToggleTheme={() =>
-          setTheme((current) => (current === "dark" ? "light" : "dark"))
+        onSelectChat={selectChat}
+        onTogglePin={(id) =>
+          setChats((c) =>
+            c.map((x) => (x.id === id ? { ...x, pinned: !x.pinned } : x)),
+          )
         }
+        onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
+        onToggleTheme={toggleTheme}
       />
 
       <main className="main-pane">
-        {/* HEADER */}
-        <header className="header">
-          <div className="brand-row">
-            <div className="brand-icon" aria-hidden="true">
-              ⚖
-            </div>
+        <div className="topbar">
+          <div
+            className="system-switch"
+            role="radiogroup"
+            aria-label="Sistema de IA"
+          >
+            <span className="switch-label">Sistema</span>
+            {SYSTEMS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                role="radio"
+                aria-checked={systemMode === s.id}
+                className={systemMode === s.id ? "on" : ""}
+                title={s.hint}
+                onClick={() => setSystemMode(s.id)}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+          <p className="system-hint">
+            {SYSTEMS.find((s) => s.id === systemMode)?.hint}
+          </p>
+        </div>
 
-            <div className="brand-copy">
-              <span className="brand-label">LEGAL INTELLIGENCE PLATFORM</span>
-              <h1>Russian Legal Assistant</h1>
+        <div className="thread">
+          {!result && !loading && !error && (
+            <div className="welcome">
+              <h1>Consulta la ley migratoria rusa</h1>
               <p>
-                Asistente jurídico inteligente · Legislación migratoria rusa
+                Respondo con base en 115-ФЗ, 109-ФЗ y 114-ФЗ y cito el artículo
+                y la redacción vigente en la fecha que elijas.
               </p>
+              <div className="examples">
+                {EXAMPLES.map((ex) => (
+                  <button
+                    key={ex}
+                    type="button"
+                    onClick={() => setQuestion(ex)}
+                  >
+                    {ex}
+                  </button>
+                ))}
+              </div>
             </div>
+          )}
 
+          {(result || loading) && asked && <p className="asked">{asked}</p>}
+
+          {loading && (
+            <div className="thinking" role="status">
+              <span className="dots" />
+              Buscando en la legislación...
+            </div>
+          )}
+
+          {error && (
+            <div className="error-card" role="alert">
+              <strong>No se pudo completar la consulta</strong>
+              <p>{error}</p>
+            </div>
+          )}
+
+          {result && !loading && (
+            <article className="answer">
+              <div className="answer-meta">
+                <span className="stamp">Sistema {result.systemUsed}</span>
+                {result.abstained && (
+                  <span className="stamp stamp-warn">
+                    Sin base legal suficiente
+                  </span>
+                )}
+                {result.latencyMs && (
+                  <span className="latency">
+                    {(result.latencyMs / 1000).toFixed(1)} s
+                  </span>
+                )}
+              </div>
+              <div className="answer-body">
+                {renderAnswer(
+                  result.answer,
+                  result.articles.map((a) => a.id),
+                  setActiveSource,
+                )}
+              </div>
+              {result.citations.length > 0 && (
+                <p className="answer-refs">
+                  Citas: {result.citations.join(" · ")}
+                </p>
+              )}
+              <p className="disclaimer">{result.disclaimer}</p>
+            </article>
+          )}
+        </div>
+
+        <form className="composer" onSubmit={onSubmit}>
+          <textarea
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={onKeyDown}
+            rows={2}
+            placeholder="Escribe tu pregunta en español, ruso o inglés"
+            aria-label="Pregunta jurídica"
+          />
+          <div className="composer-bar">
+            <label>
+              Respuesta en
+              <select
+                value={language}
+                onChange={(e) => setLanguage(e.target.value as Language)}
+              >
+                <option value="es">Español</option>
+                <option value="ru">Русский</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+            <label>
+              Ley vigente al
+              <input
+                type="date"
+                value={referenceDate}
+                onChange={(e) => setReferenceDate(e.target.value)}
+              />
+            </label>
             <button
-              type="button"
-              className="theme-toggle"
-              onClick={() =>
-                setTheme((current) => (current === "dark" ? "light" : "dark"))
-              }
-              aria-label={
-                theme === "dark"
-                  ? "Cambiar a tema claro"
-                  : "Cambiar a tema oscuro"
-              }
-              title={
-                theme === "dark"
-                  ? "Cambiar a tema claro"
-                  : "Cambiar a tema oscuro"
-              }
+              className="send"
+              type="submit"
+              disabled={loading || !question.trim()}
             >
-              {theme === "dark" ? "☀" : "☾"}
+              {loading ? "Consultando..." : "Consultar"}
             </button>
           </div>
-
-          <div className="header-footer">
-            <span>115-ФЗ · 109-ФЗ · 114-ФЗ</span>
-            <span className="header-divider">/</span>
-            <span>Hybrid RAG + QLoRA</span>
-            <span className="header-divider">/</span>
-            <span>Jurisdicción RU</span>
-          </div>
-        </header>
-
-        {/* QUERY PANEL */}
-        <section className="query-section">
-          <div className="section-heading">
-            <div>
-              <span className="section-eyebrow">LEGAL RESEARCH</span>
-              <h2>Nueva consulta</h2>
-              <p>Formula una pregunta sobre la legislación rusa.</p>
-            </div>
-
-            <span className="jurisdiction-tag">
-              <span className="status-dot" />
-              Rusia
-            </span>
-          </div>
-
-          <form className="query-form" onSubmit={handleSubmit} noValidate>
-            <div className="controls-grid">
-              <label className="field">
-                <span>Idioma de respuesta</span>
-                <select
-                  value={language}
-                  onChange={(e) => setLanguage(e.target.value as Language)}
-                >
-                  <option value="es">Español (ES)</option>
-                  <option value="ru">Русский (RU)</option>
-                  <option value="en">English (EN)</option>
-                </select>
-              </label>
-
-              <label className="field">
-                <span>Sistema de IA</span>
-                <select
-                  value={systemMode}
-                  onChange={(e) => setSystemMode(e.target.value as SystemMode)}
-                >
-                  <option value="A">A — Base (sin RAG)</option>
-                  <option value="B">B — Base + Hybrid RAG</option>
-                  <option value="C">C — QLoRA (sin contexto)</option>
-                  <option value="D">D — QLoRA + Hybrid RAG</option>
-                  <option value="E">E — D + Traducción a RU</option>
-                </select>
-              </label>
-
-              <label className="field">
-                <span>Fecha de referencia</span>
-                <input
-                  type="date"
-                  value={referenceDate}
-                  onChange={(e) => setReferenceDate(e.target.value)}
-                />
-              </label>
-            </div>
-
-            <div className="question-field">
-              <label htmlFor="legal-question">Tu pregunta jurídica</label>
-
-              <textarea
-                id="legal-question"
-                className="prompt-box"
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                placeholder="Ej.: ¿Qué plazo tiene un ciudadano extranjero para registrarse tras entrar en Rusia?"
-                required
-              />
-
-              <span className="input-hint">
-                Puedes formular tu consulta en español, ruso o inglés.
-              </span>
-            </div>
-
-            <div className="actions-row">
-              <button
-                className="submit-btn"
-                type="submit"
-                disabled={loading || !question.trim()}
-              >
-                {loading ? (
-                  <>
-                    <span className="button-spinner" />
-                    Analizando consulta...
-                  </>
-                ) : (
-                  <>
-                    <span aria-hidden="true">➤</span>
-                    Consultar legislación
-                  </>
-                )}
-              </button>
-
-              <span className="backend-hint">
-                <span className="status-dot" />
-                API: localhost:8000
-              </span>
-            </div>
-          </form>
-        </section>
-
-        {/* ERROR */}
-        {error && (
-          <div className="error-card" role="alert">
-            <strong>Error en la consulta</strong>
-            <p>{error}</p>
-          </div>
-        )}
-
-        {/* AI RESPONSE */}
-        {result && (
-          <section className="result-card">
-            <div className="result-heading">
-              <div>
-                <span className="section-eyebrow">AI ANALYSIS</span>
-                <h2>Respuesta jurídica</h2>
-              </div>
-
-              <span className="system-badge">Sistema {result.systemUsed}</span>
-            </div>
-
-            <div className="result-meta">
-              <span className="result-label">
-                {result.citations.length > 0
-                  ? `Referencias: ${result.citations.join(", ")}`
-                  : "Sin citas identificadas"}
-              </span>
-
-              {result.abstained && (
-                <span className="abstention-badge">
-                  Respuesta abstencionista
-                </span>
-              )}
-            </div>
-
-            <div className="result-answer">{result.answer}</div>
-
-            <div className="disclaimer">
-              <strong>Advertencia legal</strong>
-              <p>{result.disclaimer}</p>
-            </div>
-          </section>
-        )}
+        </form>
       </main>
 
-      {/* SOURCES */}
-      <SourcesPanel articles={result?.articles ?? []} />
+      <SourcesPanel
+        articles={result?.articles ?? []}
+        activeId={activeSource}
+        onSelect={setActiveSource}
+      />
     </div>
   );
 }

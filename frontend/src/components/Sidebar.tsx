@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { ReactNode } from "react";
 import type { LegalQueryResponse } from "../types/legal";
 import "./Sidebar.css";
 
@@ -9,6 +10,79 @@ export interface ChatHistoryItem {
   result: LegalQueryResponse;
   pinned: boolean;
   updatedAt: string;
+}
+
+/* Iconos de línea (estilo Lucide), sin dependencias. Heredan color con currentColor. */
+const PATHS: Record<string, ReactNode> = {
+  scale: (
+    <>
+      <path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
+      <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
+      <path d="M7 21h10" />
+      <path d="M12 3v18" />
+      <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="8" />
+      <path d="m21 21-4.3-4.3" />
+    </>
+  ),
+  panel: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M9 3v18" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M12 17v5" />
+      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 6v6l4 2" />
+    </>
+  ),
+  settings: (
+    <>
+      <path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" />
+    </>
+  ),
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2m-7.07-17.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </>
+  ),
+  moon: <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />,
+  down: <path d="m6 9 6 6 6-6" />,
+  right: <path d="m9 18 6-6-6-6" />,
+  close: <path d="M18 6 6 18M6 6l12 12" />,
+};
+
+function Icon({
+  name,
+  size = 20,
+}: {
+  name: keyof typeof PATHS;
+  size?: number;
+}) {
+  return (
+    <svg
+      className="ico"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {PATHS[name]}
+    </svg>
+  );
 }
 
 interface SidebarProps {
@@ -39,15 +113,14 @@ export function Sidebar({
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const normalizedSearch = search.toLowerCase().trim();
-
   const filteredChats = chats.filter((chat) =>
     chat.title.toLowerCase().includes(normalizedSearch),
   );
-
   const pinnedChats = filteredChats.filter((chat) => chat.pinned);
   const recentChats = filteredChats.filter((chat) => !chat.pinned);
 
   function renderChat(chat: ChatHistoryItem) {
+    const label = chat.pinned ? "Desfijar conversación" : "Fijar conversación";
     return (
       <div
         key={chat.id}
@@ -59,35 +132,36 @@ export function Sidebar({
           onClick={() => onSelectChat(chat)}
           title={chat.title}
         >
-          <span className="chat-icon">▤</span>
           <span className="chat-title">{chat.title}</span>
         </button>
-
         <button
           type="button"
           className={`chat-pin-button ${chat.pinned ? "is-pinned" : ""}`}
           onClick={() => onTogglePin(chat.id)}
-          title={chat.pinned ? "Desfijar conversación" : "Fijar conversación"}
-          aria-label={
-            chat.pinned ? "Desfijar conversación" : "Fijar conversación"
-          }
+          title={label}
+          aria-label={label}
         >
-          {chat.pinned ? "📌" : "⌖"}
+          <Icon name="pin" size={16} />
         </button>
       </div>
     );
   }
 
+  const toggleLabel = collapsed
+    ? "Expandir barra lateral"
+    : "Contraer barra lateral";
+
   return (
     <aside className={`sidebar ${collapsed ? "is-collapsed" : ""}`}>
       <div className="sidebar-top">
         <div className="sidebar-brand">
-          <div className="sidebar-logo">⚖</div>
-
+          <div className="sidebar-logo">
+            <Icon name="scale" size={22} />
+          </div>
           {!collapsed && (
             <div className="sidebar-brand-copy">
               <strong>Russian Legal</strong>
-              <span>ASSISTANT</span>
+              <span>Assistant</span>
             </div>
           )}
         </div>
@@ -104,22 +178,17 @@ export function Sidebar({
               title="Buscar en el historial"
               aria-label="Buscar en el historial"
             >
-              ⌕
+              <Icon name="search" />
             </button>
           )}
-
           <button
             type="button"
             className="sidebar-icon-button"
             onClick={onToggleCollapsed}
-            title={
-              collapsed ? "Expandir barra lateral" : "Contraer barra lateral"
-            }
-            aria-label={
-              collapsed ? "Expandir barra lateral" : "Contraer barra lateral"
-            }
+            title={toggleLabel}
+            aria-label={toggleLabel}
           >
-            {collapsed ? "›" : "‹"}
+            <Icon name="panel" />
           </button>
         </div>
       </div>
@@ -128,7 +197,7 @@ export function Sidebar({
         <>
           {searchOpen && (
             <div className="sidebar-search">
-              <span>⌕</span>
+              <Icon name="search" size={18} />
               <input
                 autoFocus
                 value={search}
@@ -144,7 +213,7 @@ export function Sidebar({
                 }}
                 aria-label="Cerrar búsqueda"
               >
-                ×
+                <Icon name="close" size={18} />
               </button>
             </div>
           )}
@@ -157,12 +226,11 @@ export function Sidebar({
                 onClick={() => setPinsOpen((current) => !current)}
               >
                 <span className="section-name">
-                  <span className="section-icon">📌</span>
-                  Pins
+                  <Icon name="pin" />
+                  Fijadas
                 </span>
-                <span className="section-chevron">{pinsOpen ? "⌄" : "›"}</span>
+                <Icon name={pinsOpen ? "down" : "right"} size={16} />
               </button>
-
               {pinsOpen && (
                 <div className="sidebar-chat-list">
                   {pinnedChats.length > 0 ? (
@@ -183,14 +251,11 @@ export function Sidebar({
                 onClick={() => setRecentsOpen((current) => !current)}
               >
                 <span className="section-name">
-                  <span className="section-icon">◷</span>
+                  <Icon name="clock" />
                   Recientes
                 </span>
-                <span className="section-chevron">
-                  {recentsOpen ? "⌄" : "›"}
-                </span>
+                <Icon name={recentsOpen ? "down" : "right"} size={16} />
               </button>
-
               {recentsOpen && (
                 <div className="sidebar-chat-list">
                   {recentChats.length > 0 ? (
@@ -214,27 +279,23 @@ export function Sidebar({
                   className="sidebar-theme-button"
                   onClick={onToggleTheme}
                 >
-                  <span>{theme === "dark" ? "☀" : "☾"}</span>
+                  <Icon name={theme === "dark" ? "sun" : "moon"} />
                   {theme === "dark" ? "Modo claro" : "Modo oscuro"}
                 </button>
               </div>
             )}
-
             <button
               type="button"
-              className={`sidebar-settings-button ${
-                settingsOpen ? "active" : ""
-              }`}
+              className={`sidebar-settings-button ${settingsOpen ? "active" : ""}`}
               onClick={() => setSettingsOpen((current) => !current)}
             >
-              <span>⚙</span>
+              <Icon name="settings" />
               <span>Configuración</span>
               <span className="settings-chevron">
-                {settingsOpen ? "⌄" : "›"}
+                <Icon name={settingsOpen ? "down" : "right"} size={16} />
               </span>
             </button>
-
-            <div className="sidebar-version">LEGAL INTELLIGENCE · v1.0</div>
+            <div className="sidebar-version">Legal Intelligence v1.0</div>
           </div>
         </>
       )}
@@ -244,26 +305,29 @@ export function Sidebar({
           <button
             type="button"
             className="sidebar-icon-button"
-            title="Pins"
+            title="Fijadas"
+            aria-label="Fijadas"
             onClick={onToggleCollapsed}
           >
-            📌
+            <Icon name="pin" />
           </button>
           <button
             type="button"
             className="sidebar-icon-button"
             title="Recientes"
+            aria-label="Recientes"
             onClick={onToggleCollapsed}
           >
-            ◷
+            <Icon name="clock" />
           </button>
           <button
             type="button"
             className="sidebar-icon-button"
             title="Configuración"
+            aria-label="Configuración"
             onClick={onToggleCollapsed}
           >
-            ⚙
+            <Icon name="settings" />
           </button>
         </div>
       )}
