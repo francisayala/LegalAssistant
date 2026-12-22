@@ -1,0 +1,31 @@
+ASISTENTELEGAL - TRAINING DATA AUDIT
+==================================================
+Test records: 66
+Artículos identificados en test: 9
+
+
+train_C.jsonl
+----------------------------------------
+Registros: 46
+Problemas detectados: 2
+Preguntas duplicadas dentro del archivo: 0
+
+OBSERVACIONES:
+- Registro 27: idioma de respuesta mixto o difícil de identificar
+- Registro 31: idioma de respuesta mixto o difícil de identificar
+
+train_D.jsonl
+----------------------------------------
+Registros: 46
+Problemas detectados: 2
+Preguntas duplicadas dentro del archivo: 0
+
+OBSERVACIONES:
+- Registro 31: idioma de respuesta mixto o difícil de identificar
+- Registro 44: idioma de respuesta mixto o difícil de identificar
+
+Artículos compartidos entre train_C.jsonl y test:
+Ninguno detectado
+
+Artículos compartidos entre train_D.jsonl y test:
+115-ФЗ-15.2, 115-ФЗ-32.4
