@@ -174,7 +174,126 @@ def generate_qwen(model, tokenizer, messages, max_new_tokens=450):
     ).strip()
 
 
-def gen_qa(task, stub, model=None, tokenizer=None):
+def append_jsonl(path, record):
+    """Guarda un registro inmediatamente, sin sobrescribir los anteriores."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(path, "a", encoding="utf-8") as file:
+        file.write(json.dumps(record, ensure_ascii=False) + "\n")
+        file.flush()
+
+
+def clean_qa(question, answer, lang):
+    """Limpia marcadores y aplica validaciones básicas de idioma."""
+
+    question = re.sub(r"\[\[CIT\]\]", "", question).strip()
+    answer = answer.strip()
+
+    if not question or not answer:
+        raise ValueError("Pregunta o respuesta vacía.")
+
+    if "[[CIT]]" not in answer:
+        raise ValueError("La respuesta no contiene el marcador [[CIT]].")
+
+    # El marcador estructural debe aparecer una sola vez al final.
+    answer = re.sub(r"\s*\[\[CIT\]\]\s*", " ", answer)
+    answer = answer.strip() + " [[CIT]]"
+
+    # Comprobación básica del alfabeto.
+    letters = [c for c in question + " " + answer if c.isalpha()]
+
+    if not letters:
+        raise ValueError("No se detectó texto alfabético.")
+
+    cyrillic = sum(
+        "\u0400" <= c <= "\u04FF"
+        for c in letters
+    )
+
+    latin = sum(
+        "A" <= c <= "Z" or "a" <= c <= "z"
+        for c in letters
+    )
+
+    if lang == "ru" and cyrillic / len(letters) < 0.60:
+        raise ValueError("El texto no parece estar suficientemente en ruso.")
+
+    if lang in ("es", "en") and latin / len(letters) < 0.60:
+        raise ValueError("El texto no parece estar suficientemente en alfabeto latino.")
+
+    if len(answer.split()) > 140:
+        raise ValueError("Respuesta demasiado larga.")
+
+    return question, answer
+
+def gen_qa(task, stub, model=None, tokenizer=None, error_path=None):
+    """Genera y valida una pregunta/respuesta jurídica."""
+
+    doc, k, lang = task
+
+    if stub:
+        return {
+            "question": f"¿Qué establece {doc['law']} {doc['article']}?",
+            "answer": f"Según la norma [[CIT]] se regula: {doc['title']}.",
+        }
+
+    prompt = QA_PROMPT.format(
+        law=doc["law"],
+        article=doc["article"],
+        title=doc.get("title", ""),
+        text=doc["text"][:MAX_PASSAGE_CHARS],
+        lang=LANG_FULL[lang],
+    )
+
+    for attempt in range(5):
+        raw = ""
+
+        try:
+            raw = generate_qwen(
+                model,
+                tokenizer,
+                [{"role": "user", "content": prompt}],
+                max_new_tokens=450,
+            )
+
+            result = parse_json(raw, dict)
+
+            question = result.get("question", "")
+            answer = result.get("answer", "")
+
+            if not isinstance(question, str) or not isinstance(answer, str):
+                raise ValueError("Question y answer deben ser cadenas.")
+
+            question, answer = clean_qa(question, answer, lang)
+
+            return {
+                "question": question,
+                "answer": answer,
+            }
+
+        except Exception as exc:
+            print(
+                f"[WARN] QA fallido: {doc['id']} "
+                f"k={k} idioma={lang} "
+                f"intento={attempt + 1}/5: {exc}"
+            )
+
+            # Conserva la salida original para diagnosticar el fallo.
+            if error_path is not None:
+                append_jsonl(
+                    error_path,
+                    {
+                        "id": doc["id"],
+                        "k": k,
+                        "lang": lang,
+                        "attempt": attempt + 1,
+                        "error": str(exc),
+                        "raw_output": raw,
+                    },
+                )
+
+    return None
     """Genera una pregunta y respuesta para un artículo."""
 
     doc, k, lang = task
@@ -415,6 +534,8 @@ def main(model=None, tokenizer=None):
     raw_path = output / (
         "qa_raw_stub.jsonl" if args.stub else "qa_raw.jsonl"
     )
+    
+    error_path = output / "qa_generation_errors.jsonl"
 
     cache_records = load_jsonl(raw_path)
 
@@ -437,14 +558,24 @@ def main(model=None, tokenizer=None):
     print("\nPares QA pendientes:", len(tasks))
     print("Pares QA en caché:", len(cache))
 
+        # Guardado incremental y recuperación selectiva.
+    successful = 0
+    failed = 0
+
     for index, task in enumerate(tasks, start=1):
         doc, k, lang = task
+        key = (doc["id"], k, lang)
+
+        # Protección adicional contra duplicados.
+        if key in cache:
+            continue
 
         qa = gen_qa(
             task,
             args.stub,
             model,
             tokenizer,
+            error_path=error_path,
         )
 
         if qa:
@@ -455,12 +586,26 @@ def main(model=None, tokenizer=None):
                 **qa,
             }
 
-            cache[(doc["id"], k, lang)] = record
+            # Guardar primero en disco y después actualizar la caché.
+            append_jsonl(raw_path, record)
+            cache[key] = record
+            successful += 1
 
-        if index % 10 == 0:
-            print(f"QA procesados: {index}/{len(tasks)}")
+        else:
+            failed += 1
 
-    save_jsonl(raw_path, list(cache.values()))
+        if index % 10 == 0 or index == len(tasks):
+            print(
+                f"QA procesados: {index}/{len(tasks)} | "
+                f"Nuevos válidos: {successful} | "
+                f"Fallidos: {failed} | "
+                f"Total en caché: {len(cache)}"
+            )
+
+    print("\n[QA] Generación incremental terminada.")
+    print("[QA] Nuevos registros válidos:", successful)
+    print("[QA] Tareas fallidas:", failed)
+    print("[QA] Total acumulado:", len(cache))
 
     train_ids = {d["id"] for d in train_articles}
     test_ids = {d["id"] for d in test_articles}

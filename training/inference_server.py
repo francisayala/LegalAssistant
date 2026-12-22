@@ -88,9 +88,11 @@ def load_model():
 
     gpu_name = torch.cuda.get_device_name(0)
 
+    major, minor = torch.cuda.get_device_capability(0)
+    
     dtype = (
         torch.bfloat16
-        if torch.cuda.is_bf16_supported()
+        if major >= 8 
         else torch.float16
     )
 
