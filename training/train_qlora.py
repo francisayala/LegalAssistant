@@ -203,8 +203,13 @@ def main():
     print("Dataset:", data_path)
     print("Salida:", output_path)
 
-    use_bf16 = torch.cuda.is_bf16_supported()
+    gpu_major, gpu_minor = torch.cuda.get_device_capability(0)
+
+    use_bf16 = gpu_major >= 8
     dtype = torch.bfloat16 if use_bf16 else torch.float16
+
+    print("Compute capability:", f"{gpu_major}.{gpu_minor}")
+    print("Precisión seleccionada:", "BF16" if use_bf16 else "FP16")
 
     tokenizer = AutoTokenizer.from_pretrained(model_name)
 
