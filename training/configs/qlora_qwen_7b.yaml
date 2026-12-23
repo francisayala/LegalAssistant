@@ -1,6 +1,21 @@
 model: Qwen/Qwen2.5-7B-Instruct
 
+
 training:
+  epochs: 2
+  max_length: 2048
+  learning_rate: 0.0002
+  batch_size: 1
+  gradient_accumulation_steps: 16
+  warmup_ratio: 0.03
+  lr_scheduler: cosine
+  logging_steps: 10
+  save_strategy: steps
+  save_steps: 50
+  save_total_limit: 2
+  optimizer: paged_adamw_8bit
+  seed: 42
+
   epochs: 2
   max_length: 2048
   learning_rate: 0.0002
